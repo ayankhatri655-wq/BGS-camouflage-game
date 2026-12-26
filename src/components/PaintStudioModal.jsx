@@ -66,8 +66,8 @@ export default function PaintStudioModal({ state, engine }) {
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x13172b);
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 30);
-    camera.position.set(0, 1.25, 3.1);
-    camera.lookAt(0, 1.0, 0);
+    camera.position.set(0, 0.65, 1.75);
+    camera.lookAt(0, 0.52, 0);
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));

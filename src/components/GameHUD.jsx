@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { POSES } from '../character.js';
 
 const PHASE_LABELS = {
   paint_prep: 'PAINT PREP',
@@ -13,6 +14,7 @@ export default function GameHUD({ state, engine }) {
   const lookPointerId = useRef(null);
   const lastLook = useRef({ x: 0, y: 0 });
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
+  const [poseMenuOpen, setPoseMenuOpen] = useState(false);
 
   const maxR = 36;
   const mins = Math.floor(state.timer / 60);
@@ -128,6 +130,22 @@ export default function GameHUD({ state, engine }) {
       <div className="action-cluster">
         {state.myRole === 'hider' && !state.isSpectating && (
           <>
+            {poseMenuOpen && (
+              <div className="pose-drawer">
+                {POSES.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    className={`pose-chip ${state.poseLabel === p.label ? 'active' : ''}`}
+                    onClick={() => {
+                      engine.setPose(idx);
+                      setPoseMenuOpen(false);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {state.isStuck && (
               <div className="nudge-cluster">
                 <button className="nudge-btn" onClick={() => engine.nudgeStuck(0.22)}>▲ Slide</button>
@@ -142,7 +160,10 @@ export default function GameHUD({ state, engine }) {
               <button className="act-btn act-paint" onClick={() => engine.openPaint()}>
                 Paint
               </button>
-              <button className="act-btn act-pose" onClick={() => engine.cyclePose()}>
+              <button
+                className={`act-btn act-pose ${poseMenuOpen ? 'active' : ''}`}
+                onClick={() => setPoseMenuOpen((v) => !v)}
+              >
                 <span>Pose</span>
                 <small>{state.poseLabel}</small>
               </button>

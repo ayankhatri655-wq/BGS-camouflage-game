@@ -485,12 +485,16 @@ export class GameEngine {
     this._emitUI();
   }
 
-  cyclePose() {
+  setPose(index) {
     if (!this.myChar || this.myRole !== 'hider') return;
-    this.poseIndex = (this.poseIndex + 1) % POSES.length;
+    this.poseIndex = index % POSES.length;
     this.myChar.setPose(POSES[this.poseIndex].id);
     sfx.pose();
     this._emitUI();
+  }
+
+  cyclePose() {
+    this.setPose((this.poseIndex + 1) % POSES.length);
   }
 
   toggleFreeze() {
@@ -762,7 +766,7 @@ export class GameEngine {
   }
 
   _moveWithCollision(p, dx, dz) {
-    const radius = 0.42;
+    const radius = 0.24;
     let nx = Math.max(-11.3, Math.min(11.3, p.x + dx));
     let nz = Math.max(-11.3, Math.min(11.3, p.z + dz));
     if (this.phase !== 'seek' && p.role === 'seeker') {
@@ -971,7 +975,7 @@ export class GameEngine {
         myP.pose = myP.char.pose;
 
         if (this.myRole === 'seeker') {
-          const eyeY = 1.6;
+          const eyeY = 1.05;
           this.camera.position.set(myP.x, eyeY, myP.z);
           this.camera.lookAt(
             myP.x - Math.sin(this.yaw) * 4,
@@ -981,11 +985,11 @@ export class GameEngine {
           myP.char.root.visible = false;
         } else {
           myP.char.root.visible = true;
-          const origin = new THREE.Vector3(myP.x, myP.y + 1.05, myP.z);
+          const origin = new THREE.Vector3(myP.x, myP.y + 0.58, myP.z);
           const desired = new THREE.Vector3(
-            myP.x + Math.sin(this.yaw) * Math.cos(this.pitch) * 3.6,
-            Math.max(0.4, myP.y + 1.2 + Math.sin(this.pitch) * 3.6),
-            myP.z + Math.cos(this.yaw) * Math.cos(this.pitch) * 3.6
+            myP.x + Math.sin(this.yaw) * Math.cos(this.pitch) * 2.25,
+            Math.max(0.28, myP.y + 0.72 + Math.sin(this.pitch) * 2.25),
+            myP.z + Math.cos(this.yaw) * Math.cos(this.pitch) * 2.25
           );
           // Clamp camera inside room & prevent wall clipping
           const dir = desired.clone().sub(origin);

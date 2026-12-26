@@ -2,11 +2,21 @@ import * as THREE from 'three';
 
 export const POSES = [
   { id: 'stand', label: 'Stand' },
-  { id: 'crouch', label: 'Crouch Block' },
-  { id: 'ball', label: 'Curled Ball' },
-  { id: 'wall_flat', label: 'Wall Flat' },
+  { id: 'crouch', label: 'Crouch' },
+  { id: 'ball', label: 'Ball' },
+  { id: 'loaf', label: 'Loaf' },
+  { id: 'wall_flat', label: 'T-Pose' },
+  { id: 'star', label: 'Starfish' },
+  { id: 'pillar', label: 'Pillar' },
   { id: 'sit', label: 'Sit' },
-  { id: 'plank', label: 'Plank' }
+  { id: 'plank', label: 'Plank' },
+  { id: 'hee_hee', label: 'Lean' },
+  { id: 'handstand', label: 'Handstand' },
+  { id: 'bridge', label: 'Arch' },
+  { id: 'kneel', label: 'Kneel' },
+  { id: 'lunge', label: 'Lunge' },
+  { id: 'salute', label: 'Salute' },
+  { id: 'hug', label: 'Hug' }
 ];
 
 function remapUVs(geometry, u0, v0, u1, v1) {
@@ -59,6 +69,8 @@ export class ChameleonCharacter {
     this.root.userData.playerId = id;
 
     this.bodyPivot = new THREE.Group();
+    this.baseScale = 0.52;
+    this.bodyPivot.scale.setScalar(this.baseScale);
     this.root.add(this.bodyPivot);
 
     this.paintableMeshes = [];
@@ -180,8 +192,8 @@ export class ChameleonCharacter {
     const tex = new THREE.CanvasTexture(c);
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     this.nameplate = new THREE.Sprite(mat);
-    this.nameplate.position.set(0, 2.25, 0);
-    this.nameplate.scale.set(1.6, 0.4, 1);
+    this.nameplate.position.set(0, 1.25, 0);
+    this.nameplate.scale.set(1.1, 0.28, 1);
     this.root.add(this.nameplate);
   }
 
@@ -195,7 +207,7 @@ export class ChameleonCharacter {
     });
     this.whistleRing = new THREE.Mesh(geo, mat);
     this.whistleRing.rotation.x = -Math.PI / 2;
-    this.whistleRing.position.set(0, 1.9, 0);
+    this.whistleRing.position.set(0, 1.05, 0);
     this.whistleRing.visible = false;
     this.whistleTimer = 0;
     this.root.add(this.whistleRing);
@@ -343,24 +355,59 @@ export class ChameleonCharacter {
     let scaleY = 1;
 
     if (this.pose === 'crouch') {
-      targetPivotY = -0.36;
+      targetPivotY = -0.18;
       armLx = -0.4; armRx = -0.4;
       legLx = -0.8; legRx = -0.8;
     } else if (this.pose === 'ball') {
-      targetPivotY = -0.45;
-      scaleY = 0.72;
+      targetPivotY = -0.22;
+      scaleY = 0.7;
       armLx = -1.5; armRx = -1.5;
       legLx = -1.6; legRx = -1.6;
+    } else if (this.pose === 'loaf') {
+      targetPivotY = -0.28;
+      targetPivotRx = -1.4;
+      scaleY = 0.65;
+      armLx = -2.8; armRx = -2.8;
     } else if (this.pose === 'wall_flat') {
       armLz = 1.45; armRz = -1.45;
+    } else if (this.pose === 'star') {
+      armLz = 2.1; armRz = -2.1;
+      legLx = 0.2; legRx = -0.2;
+    } else if (this.pose === 'pillar') {
+      armLz = 3.05; armRz = -3.05;
     } else if (this.pose === 'sit') {
-      targetPivotY = -0.48;
+      targetPivotY = -0.24;
       legLx = -1.45; legRx = -1.45;
       armLx = -0.3; armRx = -0.3;
     } else if (this.pose === 'plank') {
-      targetPivotY = 0.22;
+      targetPivotY = 0.12;
       targetPivotRx = -1.52;
       armLx = -3.0; armRx = -3.0;
+    } else if (this.pose === 'hee_hee') {
+      targetPivotRz = 0.42;
+      armRz = -0.6;
+      armLx = -0.8;
+    } else if (this.pose === 'handstand') {
+      targetPivotY = 0.95;
+      targetPivotRx = Math.PI;
+      armLx = -3.05; armRx = -3.05;
+    } else if (this.pose === 'bridge') {
+      targetPivotY = 0.15;
+      targetPivotRx = 1.35;
+      armLx = 0.9; armRx = 0.9;
+    } else if (this.pose === 'kneel') {
+      targetPivotY = -0.18;
+      legLx = -1.4; legRx = -0.3;
+    } else if (this.pose === 'lunge') {
+      targetPivotY = -0.14;
+      legLx = -0.9; legRx = 0.8;
+      armLx = 0.6; armRx = -0.9;
+    } else if (this.pose === 'salute') {
+      armRz = -2.3;
+      armLz = 0.1;
+    } else if (this.pose === 'hug') {
+      armLx = -1.2; armRx = -1.2;
+      armLz = -0.7; armRz = 0.7;
     }
 
     if (this.isSeeker) {
@@ -380,7 +427,7 @@ export class ChameleonCharacter {
     this.bodyPivot.position.y += (targetPivotY - this.bodyPivot.position.y) * k;
     this.bodyPivot.rotation.x += (targetPivotRx - this.bodyPivot.rotation.x) * k;
     this.bodyPivot.rotation.z += (targetPivotRz - this.bodyPivot.rotation.z) * k;
-    this.bodyPivot.scale.y += (scaleY - this.bodyPivot.scale.y) * k;
+    this.bodyPivot.scale.y += (this.baseScale * scaleY - this.bodyPivot.scale.y) * k;
 
     this.armL.rotation.z += (armLz - this.armL.rotation.z) * k;
     this.armR.rotation.z += (armRz - this.armR.rotation.z) * k;
