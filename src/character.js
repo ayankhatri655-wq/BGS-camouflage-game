@@ -34,6 +34,7 @@ export class ChameleonCharacter {
     this.canvas.width = 512;
     this.canvas.height = 512;
     this.ctx = this.canvas.getContext('2d');
+    this.undoStack = [];
     this.resetWhite();
 
     this.texture = new THREE.CanvasTexture(this.canvas);
@@ -227,6 +228,19 @@ export class ChameleonCharacter {
       this.applyPattern('solid', '#1e293b');
       this.setMaterialProps(0.2, 0.5);
     }
+  }
+
+  pushUndo() {
+    if (this.undoStack.length >= 12) this.undoStack.shift();
+    this.undoStack.push(this.ctx.getImageData(0, 0, 512, 512));
+  }
+
+  undoPaint() {
+    const snap = this.undoStack.pop();
+    if (!snap) return false;
+    this.ctx.putImageData(snap, 0, 0);
+    this.texture.needsUpdate = true;
+    return true;
   }
 
   resetWhite() {

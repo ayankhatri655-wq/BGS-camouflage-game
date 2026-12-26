@@ -1,43 +1,25 @@
 import * as THREE from 'three';
-import { ChameleonCharacter, POSES } from './character.js';
-import { buildMap } from './maps.js';
-import { RoomNetwork } from './network.js';
-import { PaintStudio } from './paintStudio.js';
-import { sfx } from './sfx.js';
+import { ChameleonCharacter, POSES } from '../character.js';
+import { buildMap } from '../maps.js';
+import { RoomNetwork } from '../network.js';
+import { sfx } from '../sfx.js';
 
-class CamouflageGame {
-  constructor() {
+export class GameEngine {
+  constructor(canvas, onStateChange) {
+    this.canvas = canvas;
+    this.onStateChange = onStateChange;
     this.net = new RoomNetwork();
+
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0f172a);
     this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 80);
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: document.getElementById('game-canvas'),
-      antialias: true
-    });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
 
     this._setupLights();
-
-    this.paintStudio = new PaintStudio({
-      onStroke: (u, v, color, radius) => {
-        if (!this.isSolo) this.net.sendToHost({ type: 'stroke', id: this.myId, u, v, color, radius });
-      },
-      onPattern: (pattern, color) => {
-        if (!this.isSolo) this.net.sendToHost({ type: 'pattern', id: this.myId, pattern, color });
-      },
-      onMaterial: (metalness, roughness) => {
-        if (!this.isSolo) this.net.sendToHost({ type: 'mat', id: this.myId, metalness, roughness });
-      },
-      onClose: () => {
-        if (this.myChar && !this.isSolo) {
-          this.net.sendToHost({ type: 'texture', id: this.myId, dataUrl: this.myChar.exportTextureDataUrl() });
-        }
-      }
-    });
 
     this.selectedMap = 'living_room';
     this.selectedMode = 'classic';
@@ -49,6 +31,7 @@ class CamouflageGame {
     this.soloRole = 'hider';
     this.myId = 'local';
     this.myRole = 'hider';
+    this.screen = 'lobby'; // lobby | waiting | game | gameover
     this.phase = 'lobby'; // lobby | paint_prep | showcase | hide | seek | over
     this.doubleHalf = 1;
     this.timer = 0;
@@ -56,6 +39,7 @@ class CamouflageGame {
     this.mapData = null;
 
     this.players = new Map();
+    this.lobbyPlayers = [];
     this.myChar = null;
     this.poseIndex = 0;
     this.isFrozen = false;
@@ -67,6 +51,14 @@ class CamouflageGame {
     this.isSpectating = false;
     this.specPos = new THREE.Vector3(0, 3.5, 6);
     this.specFlyY = 0;
+    this.paintOpen = false;
+    this.sampledColor = '#ffffff';
+    this.banner = '';
+    this.lobbyStatus = '';
+    this.localInSight = false;
+    this.dangerLevel = 0;
+    this.hitmarker = false;
+    this.gameOverData = null;
 
     this.yaw = 0;
     this.pitch = 0.25;
@@ -75,23 +67,41 @@ class CamouflageGame {
     this.raycaster = new THREE.Raycaster();
     this.lastTime = performance.now();
     this.netSyncAccum = 0;
+    this.uiAccum = 0;
     this.lastTickSec = -1;
+    this.destroyed = false;
 
-    this._bindUI();
-    this._bindControls();
     this._bindNetwork();
-
-    window.addEventListener('resize', () => {
+    this._onResize = () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
-    });
+    };
+    window.addEventListener('resize', this._onResize);
 
+    this._onKeyDown = (e) => {
+      this.keys.add(e.code);
+      if (this.isStuck && e.code === 'Space') this.nudgeStuck(0.22);
+      if (this.isStuck && (e.code === 'ControlLeft' || e.code === 'KeyC')) this.nudgeStuck(-0.22);
+    };
+    this._onKeyUp = (e) => this.keys.delete(e.code);
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+
+    this._emitUI();
     requestAnimationFrame((t) => this._loop(t));
   }
 
+  destroy() {
+    this.destroyed = true;
+    this.net.cleanup();
+    window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
+  }
+
   _setupLights() {
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 0.85);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 0.88);
     const dir = new THREE.DirectionalLight(0xfffbeb, 0.9);
     dir.position.set(8, 15, 6);
     dir.castShadow = true;
@@ -106,228 +116,51 @@ class CamouflageGame {
     this.scene.add(hemi, dir);
   }
 
-  _bindUI() {
-    const statusEl = document.getElementById('lobby-status');
-    const nameInput = document.getElementById('player-name');
-
-    document.querySelectorAll('.map-btn').forEach((btn) => {
-      btn.onclick = () => {
-        document.querySelectorAll('.map-btn').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.selectedMap = btn.dataset.map;
-      };
+  _emitUI() {
+    const myP = this.players.get(this.myId);
+    const aliveHiders = Array.from(this.players.values()).filter((p) => p.role === 'hider' && !p.caught).length;
+    this.onStateChange({
+      screen: this.screen,
+      phase: this.phase,
+      timer: this.timer,
+      myRole: this.myRole,
+      isHost: this.net.isHost,
+      roomCode: this.net.roomCode,
+      selectedMap: this.selectedMap,
+      selectedMode: this.selectedMode,
+      lobbyPlayers: this.lobbyPlayers,
+      lobbyStatus: this.lobbyStatus,
+      aliveHiders,
+      score: myP ? Math.round(myP.score) : 0,
+      whistle2x: myP ? myP.whistleMultTimer > 0 : false,
+      poseLabel: POSES[this.poseIndex]?.label || 'Stand',
+      isFrozen: this.isFrozen,
+      isStuck: this.isStuck,
+      isSpectating: this.isSpectating,
+      xrayOn: this.xrayOn,
+      namesVisible: this.namesVisible,
+      tagCooldown: this.tagCooldown,
+      sampledColor: this.sampledColor,
+      banner: this.banner,
+      localInSight: this.localInSight,
+      dangerLevel: this.dangerLevel,
+      hitmarker: this.hitmarker,
+      paintOpen: this.paintOpen,
+      myChar: this.myChar,
+      gameOverData: this.gameOverData
     });
-
-    document.querySelectorAll('.mode-select-btn').forEach((btn) => {
-      btn.onclick = () => {
-        document.querySelectorAll('.mode-select-btn').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.selectedMode = btn.dataset.mode;
-      };
-    });
-
-    document.getElementById('rule-prep').onchange = (e) => { this.prepDuration = Number(e.target.value); };
-    document.getElementById('rule-hunt').onchange = (e) => { this.huntDuration = Number(e.target.value); };
-    document.getElementById('rule-taunt').onchange = (e) => { this.forcedTauntInterval = Number(e.target.value); };
-
-    document.getElementById('btn-create-room').onclick = async () => {
-      const name = nameInput.value.trim() || 'Host';
-      statusEl.textContent = 'Creating online room...';
-      try {
-        const code = await this.net.createRoom(name);
-        this.isSolo = false;
-        this.myId = this.net.myId;
-        this._showWaitingRoom(code, true);
-      } catch {
-        statusEl.textContent = 'Failed to create room. Check internet.';
-      }
-    };
-
-    document.getElementById('btn-join-room').onclick = async () => {
-      const code = document.getElementById('room-code-input').value.trim();
-      if (code.length < 4) {
-        statusEl.textContent = 'Enter a 4-digit room code.';
-        return;
-      }
-      const name = nameInput.value.trim() || 'Chameleon';
-      statusEl.textContent = `Joining room ${code}...`;
-      try {
-        await this.net.joinRoom(code, name);
-        this.isSolo = false;
-        this.myId = this.net.myId;
-        this._showWaitingRoom(code, false);
-      } catch {
-        statusEl.textContent = 'Room not found or connection failed.';
-      }
-    };
-
-    document.getElementById('btn-copy-code').onclick = () => {
-      navigator.clipboard?.writeText(this.net.roomCode).catch(() => {});
-      sfx.pop();
-    };
-
-    document.getElementById('btn-start-match').onclick = () => {
-      if (!this.net.isHost) return;
-      if (this.net.players.size < 2) {
-        document.getElementById('waiting-hint').textContent = 'Need at least 2 players (or use Solo mode)!';
-        return;
-      }
-      this._hostStartMatch();
-    };
-
-    document.getElementById('btn-leave-room').onclick = () => {
-      this.net.cleanup();
-      this._showScreen('lobby-screen');
-    };
-
-    document.getElementById('btn-solo-hider').onclick = () => this._startSolo('hider');
-    document.getElementById('btn-solo-seeker').onclick = () => this._startSolo('seeker');
-
-    // Hider controls
-    document.getElementById('btn-open-paint').onclick = () => {
-      if (this.myChar && this.myRole === 'hider' && !this.myChar.caught) {
-        this.paintStudio.open(this.myChar);
-      }
-    };
-    document.getElementById('btn-sample-color').onclick = () => this._sampleWorldColor();
-    document.getElementById('btn-cycle-pose').onclick = () => {
-      if (!this.myChar || this.myRole !== 'hider') return;
-      this.poseIndex = (this.poseIndex + 1) % POSES.length;
-      const pose = POSES[this.poseIndex];
-      this.myChar.setPose(pose.id);
-      document.getElementById('pose-name').textContent = pose.label;
-      sfx.pose();
-    };
-    document.getElementById('btn-stick').onclick = () => this._toggleStickSurface();
-    document.getElementById('btn-nudge-up').onclick = () => this._nudgeStuck(0.22);
-    document.getElementById('btn-nudge-down').onclick = () => this._nudgeStuck(-0.22);
-    document.getElementById('btn-whistle').onclick = () => this._triggerWhistle(this.myId, true);
-    document.getElementById('btn-freeze').onclick = (e) => {
-      this.isFrozen = !this.isFrozen;
-      e.currentTarget.classList.toggle('active', this.isFrozen);
-      sfx.pop();
-    };
-
-    // Seeker controls
-    document.getElementById('btn-tag').onclick = () => this._attemptTag();
-    document.getElementById('btn-xray').onclick = (e) => {
-      this.xrayOn = !this.xrayOn;
-      e.currentTarget.classList.toggle('active', this.xrayOn);
-      this._refreshSeekerUtilities();
-      sfx.pop();
-    };
-    document.getElementById('btn-names').onclick = (e) => {
-      this.namesVisible = !this.namesVisible;
-      e.currentTarget.classList.toggle('active', this.namesVisible);
-      this._refreshSeekerUtilities();
-      sfx.pop();
-    };
-
-    // Spectator fly controls
-    document.getElementById('btn-spec-up').onpointerdown = () => { this.specFlyY = 1; };
-    document.getElementById('btn-spec-up').onpointerup = () => { this.specFlyY = 0; };
-    document.getElementById('btn-spec-down').onpointerdown = () => { this.specFlyY = -1; };
-    document.getElementById('btn-spec-down').onpointerup = () => { this.specFlyY = 0; };
-
-    document.getElementById('btn-play-again').onclick = () => {
-      if (this.isSolo) this._startSolo(this.soloRole);
-      else if (this.net.isHost) this._hostStartMatch();
-      else this._showScreen('waiting-screen');
-    };
-
-    document.getElementById('btn-back-lobby').onclick = () => {
-      this.net.cleanup();
-      this._clearMatch();
-      this._showScreen('lobby-screen');
-    };
-  }
-
-  _bindControls() {
-    const joyZone = document.getElementById('joystick-zone');
-    const knob = document.getElementById('joystick-knob');
-    let joyPointerId = null;
-    const maxR = 36;
-
-    const updateJoy = (clientX, clientY) => {
-      const rect = joyZone.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      let dx = clientX - cx;
-      let dy = clientY - cy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > maxR) {
-        dx = (dx / dist) * maxR;
-        dy = (dy / dist) * maxR;
-      }
-      knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-      this.joy.x = dx / maxR;
-      this.joy.y = dy / maxR;
-    };
-
-    joyZone.addEventListener('pointerdown', (e) => {
-      joyPointerId = e.pointerId;
-      joyZone.setPointerCapture(e.pointerId);
-      updateJoy(e.clientX, e.clientY);
-    });
-    joyZone.addEventListener('pointermove', (e) => {
-      if (e.pointerId === joyPointerId) updateJoy(e.clientX, e.clientY);
-    });
-    const resetJoy = (e) => {
-      if (e.pointerId !== joyPointerId) return;
-      joyPointerId = null;
-      this.joy.x = 0;
-      this.joy.y = 0;
-      knob.style.transform = 'translate(-50%, -50%)';
-    };
-    joyZone.addEventListener('pointerup', resetJoy);
-    joyZone.addEventListener('pointercancel', resetJoy);
-
-    const lookZone = document.getElementById('look-zone');
-    let lookPointerId = null;
-    let lastLook = { x: 0, y: 0 };
-
-    lookZone.addEventListener('pointerdown', (e) => {
-      lookPointerId = e.pointerId;
-      lookZone.setPointerCapture(e.pointerId);
-      lastLook = { x: e.clientX, y: e.clientY };
-    });
-    lookZone.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== lookPointerId) return;
-      const dx = e.clientX - lastLook.x;
-      const dy = e.clientY - lastLook.y;
-      lastLook = { x: e.clientX, y: e.clientY };
-      this.yaw -= dx * 0.0055;
-      this.pitch = Math.max(-0.55, Math.min(1.05, this.pitch + dy * 0.0045));
-    });
-    const endLook = (e) => { if (e.pointerId === lookPointerId) lookPointerId = null; };
-    lookZone.addEventListener('pointerup', endLook);
-    lookZone.addEventListener('pointercancel', endLook);
-
-    window.addEventListener('keydown', (e) => {
-      this.keys.add(e.code);
-      if (this.isStuck && e.code === 'Space') this._nudgeStuck(0.22);
-      if (this.isStuck && (e.code === 'ControlLeft' || e.code === 'KeyC')) this._nudgeStuck(-0.22);
-    });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
   }
 
   _bindNetwork() {
     this.net.onStatus = (msg) => {
-      document.getElementById('lobby-status').textContent = msg;
+      this.lobbyStatus = msg;
+      this._emitUI();
     };
 
     this.net.onPlayersChanged = (list, mapId) => {
       if (mapId) this.selectedMap = mapId;
-      const container = document.getElementById('player-list');
-      container.innerHTML = '';
-      list.forEach((p) => {
-        const div = document.createElement('div');
-        div.className = 'player-item';
-        div.innerHTML = `<span>${p.name}</span><span class="player-tag">${p.isHost ? 'HOST' : 'PLAYER'}</span>`;
-        container.appendChild(div);
-      });
-      document.getElementById('waiting-map-label').textContent =
-        `Map: ${this.selectedMap} • Mode: ${this.selectedMode}`;
+      this.lobbyPlayers = list;
+      this._emitUI();
     };
 
     this.net.onMessage = (senderId, data) => {
@@ -368,7 +201,7 @@ class CamouflageGame {
         if (p && data.id !== this.myId) p.char.importTextureDataUrl(data.dataUrl);
         if (this.net.isHost) this.net.broadcast(data, senderId);
       } else if (data.type === 'whistle') {
-        this._triggerWhistle(data.id, false);
+        this._triggerWhistleVisual(data.id);
         if (this.net.isHost) this.net.broadcast(data, senderId);
       } else if (data.type === 'tag_attempt' && this.net.isHost) {
         this._handleTagOnHost(senderId, data.targetId);
@@ -380,21 +213,66 @@ class CamouflageGame {
     };
   }
 
-  _showScreen(id) {
-    document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
-    if (id) document.getElementById(id).classList.add('active');
+  setConfig({ map, mode, prep, hunt, taunt }) {
+    if (map !== undefined) this.selectedMap = map;
+    if (mode !== undefined) this.selectedMode = mode;
+    if (prep !== undefined) this.prepDuration = prep;
+    if (hunt !== undefined) this.huntDuration = hunt;
+    if (taunt !== undefined) this.forcedTauntInterval = taunt;
+    this._emitUI();
   }
 
-  _showWaitingRoom(code, isHost) {
-    document.getElementById('display-room-code').textContent = code;
-    document.getElementById('btn-start-match').style.display = isHost ? 'block' : 'none';
-    document.getElementById('waiting-hint').textContent = isHost
-      ? 'Share the 4-digit code with friends!'
-      : 'Waiting for host to start...';
-    this._showScreen('waiting-screen');
+  async createRoom(name) {
+    this.lobbyStatus = 'Creating online room...';
+    this._emitUI();
+    try {
+      await this.net.createRoom(name || 'Host');
+      this.isSolo = false;
+      this.myId = this.net.myId;
+      this.screen = 'waiting';
+      this._emitUI();
+    } catch {
+      this.lobbyStatus = 'Failed to create room. Check internet.';
+      this._emitUI();
+    }
   }
 
-  _hostStartMatch() {
+  async joinRoom(code, name) {
+    if (!code || code.trim().length < 4) {
+      this.lobbyStatus = 'Enter a 4-digit room code.';
+      this._emitUI();
+      return;
+    }
+    this.lobbyStatus = `Joining room ${code}...`;
+    this._emitUI();
+    try {
+      await this.net.joinRoom(code, name || 'Chameleon');
+      this.isSolo = false;
+      this.myId = this.net.myId;
+      this.screen = 'waiting';
+      this._emitUI();
+    } catch {
+      this.lobbyStatus = 'Room not found or connection failed.';
+      this._emitUI();
+    }
+  }
+
+  leaveRoom() {
+    this.net.cleanup();
+    this._clearMatch();
+    this.screen = 'lobby';
+    this.phase = 'lobby';
+    this.lobbyStatus = '';
+    this._emitUI();
+  }
+
+  startMultiplayerMatch() {
+    if (!this.net.isHost) return;
+    if (this.net.players.size < 2) {
+      this.lobbyStatus = 'Need at least 2 players (or use Solo mode)!';
+      this._emitUI();
+      return;
+    }
     const ids = Array.from(this.net.players.keys());
     const seekerIdx = Math.floor(Math.random() * ids.length);
     const roles = {};
@@ -417,13 +295,12 @@ class CamouflageGame {
     this._beginMatch(this.selectedMap, roles, names);
   }
 
-  _startSolo(humanRole) {
+  startSolo(humanRole, name = 'You') {
     this.isSolo = true;
     this.soloRole = humanRole;
     this.myId = 'human';
     const roles = { human: humanRole };
-    const names = { human: document.getElementById('player-name').value.trim() || 'You' };
-
+    const names = { human: name || 'You' };
     if (humanRole === 'hider') {
       roles['ai-seeker'] = 'seeker';
       names['ai-seeker'] = 'Hunter Bot';
@@ -435,6 +312,15 @@ class CamouflageGame {
     this._beginMatch(this.selectedMap, roles, names);
   }
 
+  playAgain() {
+    if (this.isSolo) this.startSolo(this.soloRole);
+    else if (this.net.isHost) this.startMultiplayerMatch();
+    else {
+      this.screen = 'waiting';
+      this._emitUI();
+    }
+  }
+
   _clearMatch() {
     if (this.mapData) {
       this.scene.remove(this.mapData.group);
@@ -443,14 +329,12 @@ class CamouflageGame {
     for (const p of this.players.values()) this.scene.remove(p.char.root);
     this.players.clear();
     this.myChar = null;
-    document.getElementById('hud').classList.add('hidden');
+    this.paintOpen = false;
   }
 
   _beginMatch(mapId, roles, names) {
     this._clearMatch();
-    this._showScreen(null);
-    document.getElementById('hud').classList.remove('hidden');
-
+    this.screen = 'game';
     this.mapData = buildMap(this.scene, mapId);
     this.doubleHalf = 1;
     this.isFrozen = false;
@@ -461,6 +345,8 @@ class CamouflageGame {
     this.namesVisible = true;
     this.poseIndex = 0;
     this.tagCooldown = 0;
+    this.dangerLevel = 0;
+    this.localInSight = false;
     this.tauntTimer = this.forcedTauntInterval || 0;
 
     if (this.selectedMode === 'reverse_chicken') {
@@ -483,21 +369,10 @@ class CamouflageGame {
 
       const isAI = id.startsWith('ai-');
       this.players.set(id, {
-        id,
-        char,
-        role,
-        caught: false,
-        score: 0,
-        whistleMultTimer: 0,
-        missedWalkbys: 0,
-        wasNearSeeker: false,
-        x: spawn.x,
-        y: spawn.y,
-        z: spawn.z,
-        ry: 0,
-        pose: 'stand',
-        isMoving: false,
-        stickNormal: [0, 1, 0],
+        id, char, role, caught: false, score: 0,
+        whistleMultTimer: 0, missedWalkbys: 0, wasNearSeeker: false,
+        x: spawn.x, y: spawn.y, z: spawn.z, ry: 0,
+        pose: 'stand', isMoving: false, stickNormal: [0, 1, 0],
         ai: isAI ? this._createAIState(role) : null
       });
 
@@ -507,7 +382,7 @@ class CamouflageGame {
       }
     }
 
-    this._refreshRoleHUD();
+    this._refreshSeekerUtilities();
     this._showBanner(
       this.selectedMode === 'reverse_chicken'
         ? 'Reverse Chicken: Paint yourself first! Showcase is next!'
@@ -516,30 +391,7 @@ class CamouflageGame {
           : 'Wait in the booth while Hiders paint & hide...'
     );
     sfx.phaseChange();
-  }
-
-  _refreshRoleHUD() {
-    const rolePill = document.getElementById('hud-role');
-    if (this.isSpectating) {
-      rolePill.textContent = 'SPECTATOR';
-      rolePill.className = 'hud-pill role-pill spectator';
-    } else {
-      rolePill.textContent = this.myRole.toUpperCase();
-      rolePill.className = `hud-pill role-pill ${this.myRole}`;
-    }
-
-    document.getElementById('hider-controls').classList.toggle('hidden', this.myRole !== 'hider' || this.isSpectating);
-    document.getElementById('seeker-controls').classList.toggle('hidden', this.myRole !== 'seeker' || this.isSpectating);
-    document.getElementById('spectator-controls').classList.toggle('hidden', !this.isSpectating);
-    document.getElementById('nudge-controls').classList.toggle('hidden', !this.isStuck || this.isSpectating);
-    this._refreshSeekerUtilities();
-  }
-
-  _refreshSeekerUtilities() {
-    for (const p of this.players.values()) {
-      p.char.setNameplateVisible(this.namesVisible && p.id !== this.myId);
-      p.char.setOutlineVisible(this.myRole === 'seeker' && this.xrayOn && p.role === 'hider' && !p.caught);
-    }
+    this._emitUI();
   }
 
   _createAIState(role) {
@@ -570,7 +422,40 @@ class CamouflageGame {
     };
   }
 
-  _sampleWorldColor() {
+  setJoystick(x, y) { this.joy.x = x; this.joy.y = y; }
+  addLookDelta(dx, dy) {
+    this.yaw -= dx * 0.0055;
+    this.pitch = Math.max(-0.55, Math.min(1.05, this.pitch + dy * 0.0045));
+  }
+  setSpecFly(dir) { this.specFlyY = dir; }
+
+  openPaint() {
+    if (this.myChar && this.myRole === 'hider' && !this.myChar.caught) {
+      this.paintOpen = true;
+      this._emitUI();
+    }
+  }
+
+  closePaint() {
+    this.paintOpen = false;
+    if (this.myChar && !this.isSolo) {
+      this.net.sendToHost({ type: 'texture', id: this.myId, dataUrl: this.myChar.exportTextureDataUrl() });
+    }
+    this._emitUI();
+  }
+
+  emitStroke(u, v, color, radius) {
+    if (!this.isSolo) this.net.sendToHost({ type: 'stroke', id: this.myId, u, v, color, radius });
+  }
+  emitPattern(pattern, color) {
+    if (!this.isSolo) this.net.sendToHost({ type: 'pattern', id: this.myId, pattern, color });
+  }
+  emitMaterial(metalness, roughness) {
+    if (!this.isSolo) this.net.sendToHost({ type: 'mat', id: this.myId, metalness, roughness });
+  }
+
+  sampleWorldColor() {
+    if (!this.mapData) return;
     this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
     const hits = this.raycaster.intersectObjects(this.mapData.propMeshes, false);
     if (hits.length === 0) return;
@@ -592,34 +477,43 @@ class CamouflageGame {
       hex = '#' + mat.color.getHexString();
     }
 
-    document.getElementById('sampled-swatch').style.background = hex;
-    this.paintStudio.setSampledColor(hex);
+    this.sampledColor = hex;
     sfx.sample();
     this._showBanner(`Spoid sampled ${hex}!`);
+    this._emitUI();
   }
 
-  _toggleStickSurface() {
+  cyclePose() {
+    if (!this.myChar || this.myRole !== 'hider') return;
+    this.poseIndex = (this.poseIndex + 1) % POSES.length;
+    this.myChar.setPose(POSES[this.poseIndex].id);
+    sfx.pose();
+    this._emitUI();
+  }
+
+  toggleFreeze() {
+    this.isFrozen = !this.isFrozen;
+    sfx.pop();
+    this._emitUI();
+  }
+
+  toggleStick() {
     const myP = this.players.get(this.myId);
     if (!myP || this.myRole !== 'hider' || myP.caught) return;
-
     if (this.isStuck) {
       this.isStuck = false;
       this.stickNormal.set(0, 1, 0);
       myP.stickNormal = [0, 1, 0];
       myP.y = 0;
-      document.getElementById('btn-stick').classList.remove('active');
-      document.getElementById('nudge-controls').classList.add('hidden');
       sfx.stick();
+      this._emitUI();
       return;
     }
-
-    // Raycast from camera forward to find wall or ceiling
     this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
     const hits = this.raycaster.intersectObjects(this.mapData.propMeshes, false);
     if (hits.length > 0 && hits[0].distance < 5.5 && hits[0].face) {
       const hit = hits[0];
       const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
-      // Only stick to walls or ceiling (normal.y <= 0.25)
       if (n.y <= 0.25) {
         this.isStuck = true;
         this.stickNormal.copy(n);
@@ -627,21 +521,19 @@ class CamouflageGame {
         myP.x = hit.point.x + n.x * 0.35;
         myP.y = Math.max(0.4, Math.min(this.mapData.wallHeight - 0.4, hit.point.y + n.y * 0.35));
         myP.z = hit.point.z + n.z * 0.35;
-        document.getElementById('btn-stick').classList.add('active');
-        document.getElementById('nudge-controls').classList.remove('hidden');
         sfx.stick();
         this._showBanner('Stuck to surface! Use Slide ▲▼ to align.');
+        this._emitUI();
         return;
       }
     }
     this._showBanner('Aim at a nearby wall or ceiling to Stick!');
   }
 
-  _nudgeStuck(deltaY) {
+  nudgeStuck(deltaY) {
     const myP = this.players.get(this.myId);
     if (!myP || !this.isStuck) return;
     if (Math.abs(this.stickNormal.y) > 0.5) {
-      // On ceiling: nudge forward/back
       myP.x = Math.max(-11.2, Math.min(11.2, myP.x - Math.sin(this.yaw) * deltaY));
       myP.z = Math.max(-11.2, Math.min(11.2, myP.z - Math.cos(this.yaw) * deltaY));
     } else {
@@ -650,23 +542,43 @@ class CamouflageGame {
     sfx.pop();
   }
 
-  _triggerWhistle(playerId, broadcast = false) {
+  triggerWhistle() {
+    this._triggerWhistleVisual(this.myId);
+    if (!this.isSolo) this.net.sendToHost({ type: 'whistle', id: this.myId });
+  }
+
+  _triggerWhistleVisual(playerId) {
     const p = this.players.get(playerId);
     if (!p || p.caught || p.role !== 'hider') return;
     sfx.whistle();
     p.char.triggerWhistleVisual();
     p.whistleMultTimer = 10.0;
-    if (playerId === this.myId) {
-      this._showBanner('WHISTLE! 2x Points for 10s!');
-    }
-    if (broadcast && !this.isSolo) {
-      this.net.sendToHost({ type: 'whistle', id: playerId });
+    if (playerId === this.myId) this._showBanner('WHISTLE! 2x Points for 10s!');
+  }
+
+  toggleXray() {
+    this.xrayOn = !this.xrayOn;
+    this._refreshSeekerUtilities();
+    sfx.pop();
+    this._emitUI();
+  }
+
+  toggleNames() {
+    this.namesVisible = !this.namesVisible;
+    this._refreshSeekerUtilities();
+    sfx.pop();
+    this._emitUI();
+  }
+
+  _refreshSeekerUtilities() {
+    for (const p of this.players.values()) {
+      p.char.setNameplateVisible(this.namesVisible && p.id !== this.myId);
+      p.char.setOutlineVisible(this.myRole === 'seeker' && this.xrayOn && p.role === 'hider' && !p.caught);
     }
   }
 
-  _attemptTag() {
+  shoot() {
     if (this.phase !== 'seek' || this.myRole !== 'seeker' || this.tagCooldown > 0) return;
-
     sfx.shotgun();
     const hiderMeshes = [];
     for (const p of this.players.values()) {
@@ -676,11 +588,13 @@ class CamouflageGame {
     this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
     const hiderHits = this.raycaster.intersectObjects(hiderMeshes, false);
     const propHits = this.raycaster.intersectObjects(this.mapData.propMeshes, false);
-
     const hDist = hiderHits.length > 0 ? hiderHits[0].distance : Infinity;
     const pDist = propHits.length > 0 ? propHits[0].distance : Infinity;
 
     if (hDist < 6.0 && hDist <= pDist) {
+      this.hitmarker = true;
+      this._emitUI();
+      setTimeout(() => { this.hitmarker = false; this._emitUI(); }, 220);
       const targetId = hiderHits[0].object.userData.playerId;
       if (this.isSolo || this.net.isHost) this._handleTagOnHost(this.myId, targetId);
       else this.net.sendToHost({ type: 'tag_attempt', targetId });
@@ -694,7 +608,6 @@ class CamouflageGame {
   _handleTagOnHost(seekerId, targetId) {
     const target = this.players.get(targetId);
     if (!target || target.caught || target.role !== 'hider') return;
-
     const seeker = this.players.get(seekerId);
     if (seeker) seeker.score += 100;
 
@@ -719,18 +632,16 @@ class CamouflageGame {
     const target = this.players.get(targetId);
     if (!target) return;
     sfx.tagSuccess();
-
     if (infect) {
       target.role = 'seeker';
       target.char.setSeeker(true);
       target.x = this.mapData.seekerRelease.x;
       target.y = 0;
       target.z = this.mapData.seekerRelease.z;
-      this._showBanner(`${target.char.name} was INFECTED & joined Seekers!`);
+      this._showBanner(`${target.char.name} was INFECTED!`);
       if (targetId === this.myId) {
         this.myRole = 'seeker';
         this.isStuck = false;
-        this._refreshRoleHUD();
       }
     } else {
       target.caught = true;
@@ -739,9 +650,10 @@ class CamouflageGame {
       if (targetId === this.myId) {
         this.isSpectating = true;
         this.specPos.set(target.x, 3.2, target.z);
-        this._refreshRoleHUD();
       }
     }
+    this._refreshSeekerUtilities();
+    this._emitUI();
   }
 
   _startDoubleSecondHalf() {
@@ -762,16 +674,16 @@ class CamouflageGame {
         this.isStuck = false;
       }
     }
-    this._refreshRoleHUD();
+    this._refreshSeekerUtilities();
     this._showBanner('DOUBLE MODE: Half 2 — Roles Swapped!');
     sfx.phaseChange();
+    this._emitUI();
   }
 
   _applyHostState(data) {
     if (this.phase !== data.phase) this._onPhaseChanged(data.phase);
     this.phase = data.phase;
     this.timer = data.timer;
-
     for (const [id, st] of Object.entries(data.players)) {
       const p = this.players.get(id);
       if (!p) continue;
@@ -792,15 +704,11 @@ class CamouflageGame {
   _onPhaseChanged(newPhase) {
     this.phase = newPhase;
     sfx.phaseChange();
-
     if (newPhase === 'showcase') {
-      // Reverse Chicken Race: display all painted Hiders on central pedestal
       let i = 0;
       for (const p of this.players.values()) {
         if (p.role === 'hider') {
-          p.x = -2 + i * 1.4;
-          p.y = 0.2;
-          p.z = 0;
+          p.x = -2 + i * 1.4; p.y = 0.2; p.z = 0;
           i++;
         }
       }
@@ -810,9 +718,7 @@ class CamouflageGame {
     } else if (newPhase === 'seek') {
       if (this.mapData?.cageDoor) {
         this.mapData.cageDoor.visible = false;
-        this.mapData.colliders = this.mapData.colliders.filter(
-          (c) => !(c.minX < -7.3 && c.minZ < -7.3)
-        );
+        this.mapData.colliders = this.mapData.colliders.filter((c) => !(c.minX < -7.3 && c.minZ < -7.3));
       }
       for (const p of this.players.values()) {
         if (p.role === 'seeker' && p.x < -7.3 && p.z < -7.3) {
@@ -825,44 +731,43 @@ class CamouflageGame {
   }
 
   _buildAnalytics() {
-    const rows = [];
-    for (const p of this.players.values()) {
-      rows.push(`${p.char.name}: <b>${Math.round(p.score)} pts</b> (Walked past ${p.missedWalkbys}x)`);
-    }
-    return rows.join('<br/>');
+    return Array.from(this.players.values()).map((p) => ({
+      name: p.char.name,
+      score: Math.round(p.score),
+      missedWalkbys: p.missedWalkbys,
+      role: p.role
+    }));
   }
 
-  _endMatch(winner, reason, analytics = '') {
+  _endMatch(winner, reason, analytics) {
     this.phase = 'over';
-    this.paintStudio.close();
-    const title = document.getElementById('gameover-title');
-    title.textContent = winner === 'hiders' ? 'HIDERS WIN!' : 'SEEKER WINS!';
-    document.getElementById('gameover-reason').textContent = reason;
-    document.getElementById('analytics-box').innerHTML = analytics || this._buildAnalytics();
+    this.screen = 'gameover';
+    this.paintOpen = false;
+    this.gameOverData = { winner, reason, analytics: analytics || this._buildAnalytics() };
     const iWon = (winner === 'hiders' && this.myRole === 'hider') || (winner === 'seeker' && this.myRole === 'seeker');
     if (iWon) sfx.win(); else sfx.lose();
-    this._showScreen('gameover-modal');
+    this._emitUI();
   }
 
   _showBanner(text) {
-    const el = document.getElementById('hud-banner');
-    el.textContent = text;
-    el.classList.remove('hidden');
+    this.banner = text;
     clearTimeout(this._bannerTimer);
-    this._bannerTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+    this._bannerTimer = setTimeout(() => {
+      this.banner = '';
+      this._emitUI();
+    }, 3000);
+    this._emitUI();
   }
 
   _moveWithCollision(p, dx, dz) {
     const radius = 0.42;
     let nx = Math.max(-11.3, Math.min(11.3, p.x + dx));
     let nz = Math.max(-11.3, Math.min(11.3, p.z + dz));
-
     if (this.phase !== 'seek' && p.role === 'seeker') {
       p.x = Math.max(-11.2, Math.min(-7.8, nx));
       p.z = Math.max(-11.2, Math.min(-8.0, nz));
       return;
     }
-
     for (const c of this.mapData.colliders) {
       if (nx + radius > c.minX && nx - radius < c.maxX && p.z + radius > c.minZ && p.z - radius < c.maxZ) nx = p.x;
       if (nx + radius > c.minX && nx - radius < c.maxX && nz + radius > c.minZ && nz - radius < c.maxZ) nz = p.z;
@@ -871,9 +776,10 @@ class CamouflageGame {
     p.z = nz;
   }
 
-  _updateLineOfSightScoring(dt) {
+  _updateLineOfSightAndDanger(dt) {
     const seekers = Array.from(this.players.values()).filter((p) => p.role === 'seeker');
     let localInSight = false;
+    let minSeekerDist = Infinity;
 
     for (const h of this.players.values()) {
       if (h.role !== 'hider' || h.caught) continue;
@@ -886,6 +792,7 @@ class CamouflageGame {
         const dx = h.x - s.x;
         const dz = h.z - s.z;
         const dist = Math.hypot(dx, h.y - s.y, dz);
+        if (h.id === this.myId && dist < minSeekerDist) minSeekerDist = dist;
         if (dist < 16) {
           const fwdX = Math.sin(s.ry);
           const fwdZ = Math.cos(s.ry);
@@ -907,7 +814,10 @@ class CamouflageGame {
       }
     }
 
-    document.getElementById('los-indicator').classList.toggle('hidden', !localInSight || this.myRole !== 'hider');
+    this.localInSight = localInSight && this.myRole === 'hider';
+    this.dangerLevel = (this.myRole === 'hider' && minSeekerDist < 7.5)
+      ? Math.max(0, Math.min(1, (7.5 - minSeekerDist) / 5.5))
+      : 0;
   }
 
   _updateAI(dt) {
@@ -959,11 +869,12 @@ class CamouflageGame {
   }
 
   _loop(now) {
+    if (this.destroyed) return;
     requestAnimationFrame((t) => this._loop(t));
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    if (this.phase !== 'lobby' && this.phase !== 'over') {
+    if (this.screen === 'game' && this.phase !== 'over') {
       if (this.isSolo || this.net.isHost) {
         this.timer = Math.max(0, this.timer - dt);
         const sec = Math.ceil(this.timer);
@@ -973,13 +884,16 @@ class CamouflageGame {
         }
 
         if (this.phase === 'seek') {
-          this._updateLineOfSightScoring(dt);
+          this._updateLineOfSightAndDanger(dt);
           if (this.forcedTauntInterval > 0) {
             this.tauntTimer -= dt;
             if (this.tauntTimer <= 0) {
               this.tauntTimer = this.forcedTauntInterval;
               for (const p of this.players.values()) {
-                if (p.role === 'hider' && !p.caught) this._triggerWhistle(p.id, true);
+                if (p.role === 'hider' && !p.caught) {
+                  this._triggerWhistleVisual(p.id);
+                  if (!this.isSolo) this.net.broadcast({ type: 'whistle', id: p.id });
+                }
               }
             }
           }
@@ -1009,7 +923,6 @@ class CamouflageGame {
         if (this.isSolo) this._updateAI(dt);
       }
 
-      // Movement & Camera
       const myP = this.players.get(this.myId);
       let mx = this.joy.x;
       let my = this.joy.y;
@@ -1026,8 +939,8 @@ class CamouflageGame {
           const ny = my / Math.max(1, mag);
           const sin = Math.sin(this.yaw);
           const cos = Math.cos(this.yaw);
-          this.specPos.x += (nx * cos + ny * sin) * speed;
-          this.specPos.z += (-nx * sin + ny * cos) * speed;
+          this.specPos.x = Math.max(-11.4, Math.min(11.4, this.specPos.x + (nx * cos + ny * sin) * speed));
+          this.specPos.z = Math.max(-11.4, Math.min(11.4, this.specPos.z + (-nx * sin + ny * cos) * speed));
         }
         this.specPos.y = Math.max(0.5, Math.min(6.0, this.specPos.y + this.specFlyY * 5 * dt));
         this.camera.position.copy(this.specPos);
@@ -1036,7 +949,7 @@ class CamouflageGame {
           this.specPos.y - Math.sin(this.pitch) * 3,
           this.specPos.z - Math.cos(this.yaw) * 4
         );
-      } else if (myP && !myP.caught && !this.paintStudio.isOpen) {
+      } else if (myP && !myP.caught && !this.paintOpen) {
         const mag = Math.hypot(mx, my);
         const canMove = this.phase !== 'showcase' && !this.isFrozen && !this.isStuck;
         if (mag > 0.08 && canMove) {
@@ -1066,16 +979,25 @@ class CamouflageGame {
           myP.char.root.visible = false;
         } else {
           myP.char.root.visible = true;
-          const camDist = 3.6;
-          const cx = myP.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
-          const cy = Math.max(0.4, myP.y + 1.2 + Math.sin(this.pitch) * camDist);
-          const cz = myP.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
-          this.camera.position.set(cx, cy, cz);
-          this.camera.lookAt(myP.x, myP.y + 1.0, myP.z);
+          const origin = new THREE.Vector3(myP.x, myP.y + 1.05, myP.z);
+          const desired = new THREE.Vector3(
+            myP.x + Math.sin(this.yaw) * Math.cos(this.pitch) * 3.6,
+            Math.max(0.4, myP.y + 1.2 + Math.sin(this.pitch) * 3.6),
+            myP.z + Math.cos(this.yaw) * Math.cos(this.pitch) * 3.6
+          );
+          // Clamp camera inside room & prevent wall clipping
+          const dir = desired.clone().sub(origin);
+          const dist = dir.length();
+          this.raycaster.set(origin, dir.normalize());
+          const hits = this.raycaster.intersectObjects(this.mapData.propMeshes, false);
+          if (hits.length > 0 && hits[0].distance < dist) {
+            desired.copy(origin).addScaledVector(dir, Math.max(0.5, hits[0].distance - 0.25));
+          }
+          this.camera.position.copy(desired);
+          this.camera.lookAt(origin);
         }
       }
 
-      // Sync characters
       for (const p of this.players.values()) {
         p.char.root.position.lerp(new THREE.Vector3(p.x, p.y, p.z), 0.35);
         const up = new THREE.Vector3(0, 1, 0);
@@ -1086,32 +1008,14 @@ class CamouflageGame {
         p.char.update(dt, p.isMoving);
       }
 
-      if (this.tagCooldown > 0) {
-        this.tagCooldown = Math.max(0, this.tagCooldown - dt);
-        const tagBtn = document.getElementById('btn-tag');
-        tagBtn.disabled = this.tagCooldown > 0;
-        tagBtn.textContent = this.tagCooldown > 0 ? `${this.tagCooldown.toFixed(1)}s` : 'SHOOT!';
+      if (this.tagCooldown > 0) this.tagCooldown = Math.max(0, this.tagCooldown - dt);
+
+      this.uiAccum += dt;
+      if (this.uiAccum >= 0.1) {
+        this.uiAccum = 0;
+        this._emitUI();
       }
 
-      const phaseLabels = {
-        paint_prep: 'PAINT PREP',
-        showcase: 'SHOWCASE',
-        hide: 'PAINT & HIDE',
-        seek: 'THE HUNT'
-      };
-      document.getElementById('hud-phase').textContent = phaseLabels[this.phase] || 'GAME';
-      const mins = Math.floor(this.timer / 60);
-      const secs = Math.floor(this.timer % 60);
-      document.getElementById('hud-timer').textContent =
-        `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-      const aliveHiders = Array.from(this.players.values()).filter((p) => p.role === 'hider' && !p.caught).length;
-      document.getElementById('hud-alive').textContent = `Hiders: ${aliveHiders}`;
-      if (myP) {
-        const multText = myP.whistleMultTimer > 0 ? ' (2x!)' : '';
-        document.getElementById('hud-score').textContent = `${Math.round(myP.score)} pts${multText}`;
-      }
-
-      // Network state broadcast (~20Hz)
       if (!this.isSolo) {
         this.netSyncAccum += dt;
         if (this.netSyncAccum >= 0.05) {
@@ -1141,7 +1045,3 @@ class CamouflageGame {
     this.renderer.render(this.scene, this.camera);
   }
 }
-
-window.addEventListener('DOMContentLoaded', () => {
-  new CamouflageGame();
-});
