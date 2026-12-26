@@ -47,7 +47,11 @@ html, body, #root, #app {
   justify-content: center;
   background: radial-gradient(circle at top, rgba(30, 41, 82, 0.88), rgba(10, 12, 24, 0.96));
   z-index: 30;
-  padding: 14px;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
 }
 
 .screen.active { display: flex; }
@@ -58,11 +62,13 @@ html, body, #root, #app {
   background: var(--card);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 20px;
-  padding: 20px;
+  padding: 18px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
   text-align: center;
-  max-height: 94vh;
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 
 .brand-badge {
@@ -107,12 +113,13 @@ html, body, #root, #app {
 
 input[type="text"] {
   width: 100%;
+  min-height: 44px;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.06);
   color: #fff;
-  font-size: 14px;
+  font-size: 16px;
   outline: none;
   touch-action: auto;
   user-select: text;
@@ -266,8 +273,8 @@ input[type="text"] {
 .hud-top {
   position: absolute;
   top: max(10px, env(safe-area-inset-top));
-  left: 10px;
-  right: 10px;
+  left: max(10px, env(safe-area-inset-left));
+  right: max(10px, env(safe-area-inset-right));
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -356,7 +363,7 @@ input[type="text"] {
 
 .joystick-zone {
   position: absolute;
-  left: 12px;
+  left: max(12px, env(safe-area-inset-left));
   bottom: max(16px, env(safe-area-inset-bottom));
   width: 132px;
   height: 132px;
@@ -397,7 +404,7 @@ input[type="text"] {
 
 .action-cluster {
   position: absolute;
-  right: 12px;
+  right: max(12px, env(safe-area-inset-right));
   bottom: max(16px, env(safe-area-inset-bottom));
   pointer-events: auto;
   z-index: 16;
@@ -494,7 +501,7 @@ input[type="text"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 .paint-header h3 { margin: 0; font-size: 14px; }
@@ -540,7 +547,7 @@ input[type="text"] {
 }
 
 .paint-toolbar {
-  padding: 8px 12px max(10px, env(safe-area-inset-bottom));
+  padding: 8px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   background: rgba(20, 25, 45, 0.95);
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
@@ -656,4 +663,21 @@ input[type="text"] {
   display: flex;
   gap: 6px;
   align-items: center;
+}
+
+/* Mobile Portrait & Landscape Phone Compatibility (Android 13+ & iOS) */
+@media (max-width: 420px) {
+  .act-btn { width: 54px; height: 54px; font-size: 10px; }
+  .act-tag { width: 76px; height: 76px; font-size: 14px; }
+  .joystick-zone { width: 112px; height: 112px; }
+  .joystick-base { width: 92px; height: 92px; }
+  .hud-pill { padding: 5px 8px; font-size: 10px; }
+}
+
+@media (max-height: 480px) {
+  .act-btn { width: 52px; height: 52px; font-size: 10px; }
+  .controls-grid { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .joystick-zone { width: 110px; height: 110px; }
+  .joystick-base { width: 90px; height: 90px; }
+  .paint-toolbar { gap: 4px; padding-top: 6px; }
 }

@@ -1,41 +1,8 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { ChameleonCharacter, POSES } from '../character.js';
 import { buildMap } from '../maps.js';
 import { RoomNetwork } from '../network.js';
 import { sfx } from '../sfx.js';
-
-const MotionBlurShader = {
-  uniforms: {
-    tDiffuse: { value: null },
-    uVelocity: { value: new THREE.Vector2(0, 0) }
-  },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: `
-    uniform sampler2D tDiffuse;
-    uniform vec2 uVelocity;
-    varying vec2 vUv;
-    void main() {
-      vec4 sum = texture2D(tDiffuse, vUv);
-      for (int i = 1; i <= 3; i++) {
-        float t = float(i) * 0.33;
-        sum += texture2D(tDiffuse, clamp(vUv - uVelocity * t, 0.001, 0.999));
-      }
-      gl_FragColor = sum * 0.25;
-    }
-  `
-};
 
 export class GameEngine {
   constructor(canvas, onStateChange) {
@@ -44,25 +11,15 @@ export class GameEngine {
     this.net = new RoomNetwork();
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x1f192b);
-    this.scene.fog = new THREE.FogExp2(0x281f33, 0.02);
+    this.scene.background = new THREE.Color(0x0f172a);
     this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 80);
 
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
-
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
 
     this._setupLights();
-    this._setupDustMotes();
-    this._setupPostProcessing();
 
     this.selectedMap = 'living_room';
     this.selectedMode = 'classic';
@@ -104,9 +61,7 @@ export class GameEngine {
     this.gameOverData = null;
 
     this.yaw = 0;
-    this.prevYaw = 0;
     this.pitch = 0.25;
-    this.prevPitch = 0.25;
     this.joy = { x: 0, y: 0 };
     this.keys = new Set();
     this.raycaster = new THREE.Raycaster();
@@ -123,7 +78,6 @@ export class GameEngine {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
-      if (this.composer) this.composer.setSize(w, h);
     };
     window.addEventListener('resize', this._onResize);
 
@@ -149,58 +103,19 @@ export class GameEngine {
   }
 
   _setupLights() {
-    // Warm Golden Hour fill + low, warm directional sun
-    const hemi = new THREE.HemisphereLight(0xffdfb8, 0x2b2338, 0.78);
-    const sun = new THREE.DirectionalLight(0xffb36b, 1.35);
-    sun.position.set(16, 7.5, 10);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.02;
-    sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 45;
-    const d = 15;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    this.scene.add(hemi, sun);
-  }
-
-  _setupDustMotes() {
-    const count = 140;
-    const pos = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      pos[i * 3] = (Math.random() - 0.5) * 22;
-      pos[i * 3 + 1] = 0.4 + Math.random() * 5.2;
-      pos[i * 3 + 2] = (Math.random() - 0.5) * 22;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({
-      color: 0xffdfb8,
-      size: 0.06,
-      transparent: true,
-      opacity: 0.45
-    });
-    this.dust = new THREE.Points(geo, mat);
-    this.scene.add(this.dust);
-  }
-
-  _setupPostProcessing() {
-    try {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.38, 0.55, 0.85);
-      this.composer.addPass(this.bloomPass);
-      this.motionBlurPass = new ShaderPass(MotionBlurShader);
-      this.composer.addPass(this.motionBlurPass);
-      this.composer.addPass(new OutputPass());
-    } catch {
-      this.composer = null;
-    }
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 0.88);
+    const dir = new THREE.DirectionalLight(0xfffbeb, 0.9);
+    dir.position.set(8, 15, 6);
+    dir.castShadow = true;
+    dir.shadow.mapSize.set(1024, 1024);
+    dir.shadow.camera.near = 1;
+    dir.shadow.camera.far = 40;
+    const d = 14;
+    dir.shadow.camera.left = -d;
+    dir.shadow.camera.right = d;
+    dir.shadow.camera.top = d;
+    dir.shadow.camera.bottom = -d;
+    this.scene.add(hemi, dir);
   }
 
   _emitUI() {
@@ -1131,25 +1046,6 @@ export class GameEngine {
       }
     }
 
-    if (this.dust) {
-      this.dust.rotation.y += dt * 0.025;
-    }
-
-    if (this.motionBlurPass) {
-      const dyaw = this.yaw - this.prevYaw;
-      const dpitch = this.pitch - this.prevPitch;
-      this.prevYaw = this.yaw;
-      this.prevPitch = this.pitch;
-      this.motionBlurPass.uniforms.uVelocity.value.set(
-        Math.max(-0.025, Math.min(0.025, dyaw * 0.45)),
-        Math.max(-0.025, Math.min(0.025, dpitch * 0.45))
-      );
-    }
-
-    if (this.composer) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    this.renderer.render(this.scene, this.camera);
   }
 }
