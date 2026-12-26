@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BGS Camouflage</string>
+    <string name="title_activity_main">BGS Camouflage</string>
+    <string name="package_name">com.bgs.camouflage</string>
+    <string name="custom_url_scheme">com.bgs.camouflage</string>
+</resources>

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>BGS Camouflage — 3D Hide &amp; Seek</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 3D Game Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- LOBBY OVERLAY -->
+    <div id="lobby-screen" class="screen active">
+      <div class="lobby-card">
+        <div class="brand-badge">BGS STUDIO</div>
+        <h1 class="game-title">BGS CAMOUFLAGE</h1>
+        <p class="game-subtitle">Paint your body. Strike a pose. Blend in.</p>
+
+        <div class="form-group">
+          <label for="player-name">Your Name</label>
+          <input id="player-name" type="text" maxlength="14" placeholder="Chameleon" value="Chameleon" />
+        </div>
+
+        <div class="form-group">
+          <label>Select Map</label>
+          <div class="map-selector">
+            <button class="map-btn active" data-map="living_room">Cozy Living Room</button>
+            <button class="map-btn" data-map="art_studio">Toy &amp; Art Studio</button>
+          </div>
+        </div>
+
+        <div class="lobby-actions">
+          <button id="btn-create-room" class="btn btn-primary">Create Online Room</button>
+          <div class="join-row">
+            <input id="room-code-input" type="text" maxlength="4" inputmode="numeric" placeholder="4-digit code" />
+            <button id="btn-join-room" class="btn btn-secondary">Join</button>
+          </div>
+          <div class="divider"><span>OR PRACTICE SOLO</span></div>
+          <div class="solo-row">
+            <button id="btn-solo-hider" class="btn btn-accent">Solo: Play Hider (vs AI)</button>
+            <button id="btn-solo-seeker" class="btn btn-warning">Solo: Play Seeker (vs AI)</button>
+          </div>
+        </div>
+
+        <div id="lobby-status" class="status-text"></div>
+      </div>
+    </div>
+
+    <!-- WAITING ROOM OVERLAY -->
+    <div id="waiting-screen" class="screen">
+      <div class="lobby-card">
+        <h2>Room <span id="display-room-code" class="code-pill">----</span></h2>
+        <button id="btn-copy-code" class="btn btn-small">Copy Code</button>
+        <p id="waiting-map-label" class="waiting-sub">Map: Cozy Living Room</p>
+
+        <div id="player-list" class="player-list"></div>
+
+        <div class="waiting-actions">
+          <button id="btn-start-match" class="btn btn-primary" style="display:none;">Start Match</button>
+          <p id="waiting-hint" class="status-text">Waiting for host to start...</p>
+          <button id="btn-leave-room" class="btn btn-ghost">Leave Room</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- IN-GAME HUD -->
+    <div id="hud" class="hud hidden">
+      <!-- Top Bar -->
+      <div class="hud-top">
+        <div class="hud-pill role-pill" id="hud-role">HIDER</div>
+        <div class="hud-center">
+          <div class="phase-label" id="hud-phase">PAINT &amp; HIDE</div>
+          <div class="timer-value" id="hud-timer">00:45</div>
+        </div>
+        <div class="hud-pill alive-pill" id="hud-alive">Hiders: 1</div>
+      </div>
+
+      <!-- Toast / Banner -->
+      <div id="hud-banner" class="hud-banner hidden"></div>
+
+      <!-- Crosshair (for Seeker & Color Sampler) -->
+      <div id="crosshair" class="crosshair">+</div>
+
+      <!-- Virtual Joystick (Bottom Left) -->
+      <div id="joystick-zone" class="joystick-zone">
+        <div id="joystick-base" class="joystick-base">
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+      </div>
+
+      <!-- Touch Look Zone (Right half) -->
+      <div id="look-zone" class="look-zone"></div>
+
+      <!-- Action Buttons (Bottom Right) -->
+      <div class="action-cluster">
+        <!-- Hider Controls -->
+        <div id="hider-controls" class="controls-group">
+          <button id="btn-sample-color" class="act-btn act-sample" title="Sample color in front of camera">
+            <span>Sample</span>
+            <small id="sampled-swatch" class="swatch-dot"></small>
+          </button>
+          <button id="btn-open-paint" class="act-btn act-paint">Paint</button>
+          <button id="btn-cycle-pose" class="act-btn act-pose">
+            <span>Pose</span>
+            <small id="pose-name">Stand</small>
+          </button>
+          <button id="btn-freeze" class="act-btn act-freeze">Freeze</button>
+        </div>
+
+        <!-- Seeker Controls -->
+        <div id="seeker-controls" class="controls-group hidden">
+          <button id="btn-tag" class="act-btn act-tag">TAG!</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAINT STUDIO OVERLAY -->
+    <div id="paint-studio" class="paint-studio hidden">
+      <div class="paint-header">
+        <h3>Paint Your Chameleon</h3>
+        <div class="paint-mode-toggle">
+          <button id="btn-mode-paint" class="mode-btn active">Brush</button>
+          <button id="btn-mode-rotate" class="mode-btn">Rotate 3D</button>
+        </div>
+        <button id="btn-close-paint" class="btn btn-primary btn-small">Done</button>
+      </div>
+
+      <div class="paint-stage">
+        <canvas id="paint-3d-canvas"></canvas>
+        <div class="paint-tip">Drag on character to paint • Switch to Rotate 3D to spin</div>
+      </div>
+
+      <div class="paint-toolbar">
+        <div class="palette-row" id="palette-row"></div>
+        <div class="tools-row">
+          <label class="brush-label">Size <input id="brush-size" type="range" min="4" max="42" value="16" /></label>
+          <button class="pat-btn" data-pattern="solid">Fill</button>
+          <button class="pat-btn" data-pattern="stripes">Stripes</button>
+          <button class="pat-btn" data-pattern="dots">Dots</button>
+          <button class="pat-btn" data-pattern="camo">Camo</button>
+          <button class="pat-btn" data-pattern="reset">Reset White</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ROUND OVER MODAL -->
+    <div id="gameover-modal" class="screen">
+      <div class="lobby-card">
+        <h2 id="gameover-title">HIDERS WIN!</h2>
+        <p id="gameover-reason" class="game-subtitle"></p>
+        <div class="waiting-actions">
+          <button id="btn-play-again" class="btn btn-primary">Play Again</button>
+          <button id="btn-back-lobby" class="btn btn-ghost">Back to Lobby</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
