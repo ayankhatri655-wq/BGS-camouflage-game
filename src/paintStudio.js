@@ -5,19 +5,56 @@ import { sfx } from './sfx.js';
 const DEFAULT_PALETTE = [
   '#ffffff', '#1e293b', '#ef4444', '#f97316', '#facc15',
   '#22c55e', '#10b981', '#0ea5e9', '#2563eb', '#a855f7',
-  '#ec4899', '#a47148', '#78350f', '#b4533c', '#fef3c7'
+  '#ec4899', '#a47148', '#78350f', '#b4533c', '#e6d27a'
 ];
 
+function hsvToHex(h, s, v) {
+  s /= 100; v /= 100;
+  const f = (n, k = (n + h / 60) % 6) => v - v * s * Math.max(Math.min(k, 4 - k, 1), 0);
+  const toHex = (x) => Math.round(x * 255).toString(16).padStart(2, '0');
+  return `#${toHex(f(5))}${toHex(f(3))}${toHex(f(1))}`;
+}
+
+function hexToHsv(hex) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h = Math.round(h * 60);
+    if (h < 0) h += 360;
+  }
+  const s = max === 0 ? 0 : Math.round((d / max) * 100);
+  const v = Math.round(max * 100);
+  return { h, s, v };
+}
+
 export class PaintStudio {
-  constructor(onClose) {
-    this.onClose = onClose;
+  constructor(callbacks = {}) {
+    this.onClose = callbacks.onClose;
+    this.onStroke = callbacks.onStroke;
+    this.onPattern = callbacks.onPattern;
+    this.onMaterial = callbacks.onMaterial;
+
     this.el = document.getElementById('paint-studio');
     this.canvas = document.getElementById('paint-3d-canvas');
     this.paletteRow = document.getElementById('palette-row');
     this.brushInput = document.getElementById('brush-size');
 
+    this.hueSlider = document.getElementById('hsv-h');
+    this.satSlider = document.getElementById('hsv-s');
+    this.valSlider = document.getElementById('hsv-v');
+    this.metalSlider = document.getElementById('mat-metal');
+    this.roughSlider = document.getElementById('mat-rough');
+    this.colorPreview = document.getElementById('active-color-preview');
+
     this.activeColor = '#2563eb';
-    this.mode = 'paint'; // 'paint' | 'rotate'
+    this.mode = 'paint';
     this.targetChar = null;
     this.isOpen = false;
     this.isDragging = false;
@@ -39,13 +76,14 @@ export class PaintStudio {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
     const amb = new THREE.AmbientLight(0xffffff, 0.85);
-    const dir = new THREE.DirectionalLight(0xffffff, 0.9);
+    const dir = new THREE.DirectionalLight(0xffffff, 1.0);
     dir.position.set(2, 4, 3);
-    const back = new THREE.DirectionalLight(0x93c5fd, 0.4);
+    const back = new THREE.DirectionalLight(0x93c5fd, 0.45);
     back.position.set(-2, 2, -3);
     this.scene.add(amb, dir, back);
 
     this.previewChar = new ChameleonCharacter('preview', 'Preview');
+    this.previewChar.setNameplateVisible(false);
     this.scene.add(this.previewChar.root);
 
     this.raycaster = new THREE.Raycaster();
@@ -70,11 +108,36 @@ export class PaintStudio {
 
     document.getElementById('btn-close-paint').onclick = () => this.close();
 
+    const updateFromHsv = () => {
+      this.activeColor = hsvToHex(
+        Number(this.hueSlider.value),
+        Number(this.satSlider.value),
+        Number(this.valSlider.value)
+      );
+      this.colorPreview.style.background = this.activeColor;
+    };
+    this.hueSlider.oninput = updateFromHsv;
+    this.satSlider.oninput = updateFromHsv;
+    this.valSlider.oninput = updateFromHsv;
+
+    const updateMat = () => {
+      if (!this.targetChar) return;
+      const m = Number(this.metalSlider.value);
+      const r = Number(this.roughSlider.value);
+      this.targetChar.setMaterialProps(m, r);
+      this.previewChar.setMaterialProps(m, r);
+      if (this.onMaterial) this.onMaterial(m, r);
+    };
+    this.metalSlider.oninput = updateMat;
+    this.roughSlider.oninput = updateMat;
+
     document.querySelectorAll('.pat-btn').forEach((btn) => {
       btn.onclick = () => {
         if (!this.targetChar) return;
         sfx.pop();
-        this.targetChar.applyPattern(btn.dataset.pattern, this.activeColor);
+        const pat = btn.dataset.pattern;
+        this.targetChar.applyPattern(pat, this.activeColor);
+        if (this.onPattern) this.onPattern(pat, this.activeColor);
       };
     });
 
@@ -100,13 +163,19 @@ export class PaintStudio {
       }
     };
 
-    const onUp = () => {
-      this.isDragging = false;
-    };
+    const onUp = () => { this.isDragging = false; };
 
     this.canvas.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+  }
+
+  _syncHsvSliders(hex) {
+    const { h, s, v } = hexToHsv(hex);
+    this.hueSlider.value = h;
+    this.satSlider.value = s;
+    this.valSlider.value = v;
+    this.colorPreview.style.background = hex;
   }
 
   _renderPalette(extraColor = null) {
@@ -121,6 +190,7 @@ export class PaintStudio {
       chip.style.background = c;
       chip.onclick = () => {
         this.activeColor = c;
+        this._syncHsvSliders(c);
         this._renderPalette(extraColor);
         sfx.pop();
       };
@@ -130,6 +200,7 @@ export class PaintStudio {
 
   setSampledColor(hex) {
     this.activeColor = hex;
+    this._syncHsvSliders(hex);
     this._renderPalette(hex);
   }
 
@@ -144,14 +215,19 @@ export class PaintStudio {
     if (hits.length > 0 && hits[0].uv) {
       const radius = Number(this.brushInput.value) || 16;
       this.targetChar.paintAtUV(hits[0].uv, this.activeColor, radius);
+      if (this.onStroke) this.onStroke(hits[0].uv.x, hits[0].uv.y, this.activeColor, radius);
     }
   }
 
   open(character) {
     this.targetChar = character;
     this.previewChar.bodyMaterial.map = character.texture;
+    this.previewChar.setMaterialProps(character.bodyMaterial.metalness, character.bodyMaterial.roughness);
+    this.metalSlider.value = character.bodyMaterial.metalness;
+    this.roughSlider.value = character.bodyMaterial.roughness;
     this.previewChar.bodyMaterial.needsUpdate = true;
     this.previewChar.root.rotation.set(0, 0, 0);
+    this._syncHsvSliders(this.activeColor);
     this.isOpen = true;
     this.el.classList.remove('hidden');
     this._resize();
@@ -159,6 +235,7 @@ export class PaintStudio {
   }
 
   close() {
+    if (!this.isOpen) return;
     this.isOpen = false;
     this.el.classList.add('hidden');
     if (this.onClose) this.onClose();

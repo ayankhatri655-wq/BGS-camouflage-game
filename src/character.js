@@ -2,11 +2,11 @@ import * as THREE from 'three';
 
 export const POSES = [
   { id: 'stand', label: 'Stand' },
-  { id: 'crouch', label: 'Crouch' },
+  { id: 'crouch', label: 'Crouch Block' },
+  { id: 'ball', label: 'Curled Ball' },
   { id: 'wall_flat', label: 'Wall Flat' },
   { id: 'sit', label: 'Sit' },
-  { id: 'plank', label: 'Plank' },
-  { id: 'peek', label: 'Peek' }
+  { id: 'plank', label: 'Plank' }
 ];
 
 function remapUVs(geometry, u0, v0, u1, v1) {
@@ -46,6 +46,14 @@ export class ChameleonCharacter {
       metalness: 0.04
     });
 
+    this.outlineMaterial = new THREE.MeshBasicMaterial({
+      color: 0xff2e63,
+      wireframe: true,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.85
+    });
+
     this.root = new THREE.Group();
     this.root.userData.playerId = id;
 
@@ -53,7 +61,10 @@ export class ChameleonCharacter {
     this.root.add(this.bodyPivot);
 
     this.paintableMeshes = [];
+    this.outlineMeshes = [];
     this._buildRig();
+    this._buildNameplate(name);
+    this._buildWhistleRing();
   }
 
   _addPart(geo, u0, v0, u1, v1, parent, pos = [0, 0, 0]) {
@@ -65,6 +76,15 @@ export class ChameleonCharacter {
     mesh.userData.playerId = this.id;
     parent.add(mesh);
     this.paintableMeshes.push(mesh);
+
+    // X-Ray outline overlay mesh (for Seeker outline vision)
+    const outMesh = new THREE.Mesh(geo, this.outlineMaterial);
+    outMesh.scale.setScalar(1.06);
+    outMesh.visible = false;
+    outMesh.renderOrder = 999;
+    mesh.add(outMesh);
+    this.outlineMeshes.push(outMesh);
+
     return mesh;
   }
 
@@ -83,15 +103,13 @@ export class ChameleonCharacter {
     this.bodyPivot.add(this.headGroup);
 
     this._addPart(new THREE.BoxGeometry(0.46, 0.42, 0.44), 0.0, 0.5, 0.5, 1.0, this.headGroup, [0, 0, 0]);
-    // Chameleon crest
     this._addPart(new THREE.BoxGeometry(0.14, 0.14, 0.36), 0.0, 0.5, 0.5, 1.0, this.headGroup, [0, 0.24, -0.04]);
-    // Subtle eye bumps (also paintable so you can hide!)
     this._addPart(new THREE.SphereGeometry(0.085, 12, 10), 0.0, 0.5, 0.5, 1.0, this.headGroup, [-0.18, 0.06, 0.18]);
     this._addPart(new THREE.SphereGeometry(0.085, 12, 10), 0.0, 0.5, 0.5, 1.0, this.headGroup, [0.18, 0.06, 0.18]);
 
-    // Seeker visor (hidden unless seeker)
+    // Seeker visor
     const visorGeo = new THREE.BoxGeometry(0.5, 0.14, 0.22);
-    const visorMat = new THREE.MeshStandardMaterial({ color: 0x111827, emissive: 0xef4444, emissiveIntensity: 0.65 });
+    const visorMat = new THREE.MeshStandardMaterial({ color: 0x111827, emissive: 0xef4444, emissiveIntensity: 0.7 });
     this.visor = new THREE.Mesh(visorGeo, visorMat);
     this.visor.position.set(0, 0.06, 0.18);
     this.visor.visible = false;
@@ -108,6 +126,22 @@ export class ChameleonCharacter {
     this.bodyPivot.add(this.armR);
     this._addPart(new THREE.BoxGeometry(0.18, 0.62, 0.18), 0.0, 0.0, 0.5, 0.5, this.armR, [0, -0.26, 0]);
 
+    // Seeker Shotgun attached to right arm
+    this.shotgun = new THREE.Group();
+    const barrel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.09, 0.09, 0.78),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.3 })
+    );
+    barrel.position.set(0, -0.34, 0.28);
+    const stock = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.16, 0.28),
+      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 })
+    );
+    stock.position.set(0, -0.38, -0.08);
+    this.shotgun.add(barrel, stock);
+    this.shotgun.visible = false;
+    this.armR.add(this.shotgun);
+
     // Legs & Tail [0.5..1.0, 0.0..0.5]
     this.legL = new THREE.Group();
     this.legL.position.set(-0.16, 0.7, 0);
@@ -119,7 +153,6 @@ export class ChameleonCharacter {
     this.bodyPivot.add(this.legR);
     this._addPart(new THREE.BoxGeometry(0.2, 0.68, 0.22), 0.5, 0.0, 1.0, 0.5, this.legR, [0, -0.34, 0]);
 
-    // Cute Chameleon Tail
     this.tail = this._addPart(
       new THREE.BoxGeometry(0.14, 0.14, 0.44),
       0.5, 0.0, 1.0, 0.5,
@@ -129,11 +162,70 @@ export class ChameleonCharacter {
     this.tail.rotation.x = -0.35;
   }
 
+  _buildNameplate(name) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.roundRect(16, 12, 224, 40, 16);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(name.slice(0, 14), 128, 33);
+
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    this.nameplate = new THREE.Sprite(mat);
+    this.nameplate.position.set(0, 2.25, 0);
+    this.nameplate.scale.set(1.6, 0.4, 1);
+    this.root.add(this.nameplate);
+  }
+
+  _buildWhistleRing() {
+    const geo = new THREE.RingGeometry(0.35, 0.52, 24);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9
+    });
+    this.whistleRing = new THREE.Mesh(geo, mat);
+    this.whistleRing.rotation.x = -Math.PI / 2;
+    this.whistleRing.position.set(0, 1.9, 0);
+    this.whistleRing.visible = false;
+    this.whistleTimer = 0;
+    this.root.add(this.whistleRing);
+  }
+
+  triggerWhistleVisual() {
+    this.whistleTimer = 1.4;
+    this.whistleRing.visible = true;
+    this.whistleRing.scale.setScalar(1);
+  }
+
+  setOutlineVisible(visible) {
+    this.outlineMeshes.forEach((m) => { m.visible = visible; });
+  }
+
+  setNameplateVisible(visible) {
+    if (this.nameplate) this.nameplate.visible = visible;
+  }
+
+  setMaterialProps(metalness, roughness) {
+    this.bodyMaterial.metalness = metalness;
+    this.bodyMaterial.roughness = roughness;
+  }
+
   setSeeker(isSeeker) {
     this.isSeeker = isSeeker;
     this.visor.visible = isSeeker;
+    this.shotgun.visible = isSeeker;
     if (isSeeker) {
       this.applyPattern('solid', '#1e293b');
+      this.setMaterialProps(0.2, 0.5);
     }
   }
 
@@ -221,16 +313,30 @@ export class ChameleonCharacter {
   }
 
   update(dt, isMoving) {
+    if (this.whistleTimer > 0) {
+      this.whistleTimer = Math.max(0, this.whistleTimer - dt);
+      const p = 1 - this.whistleTimer / 1.4;
+      this.whistleRing.scale.setScalar(1 + p * 3.5);
+      this.whistleRing.material.opacity = Math.max(0, 0.9 * (1 - p));
+      if (this.whistleTimer <= 0) this.whistleRing.visible = false;
+    }
+
     let targetPivotY = 0;
     let targetPivotRx = 0;
     let targetPivotRz = 0;
     let armLz = 0, armRz = 0, armLx = 0, armRx = 0;
     let legLx = 0, legRx = 0;
+    let scaleY = 1;
 
     if (this.pose === 'crouch') {
       targetPivotY = -0.36;
       armLx = -0.4; armRx = -0.4;
       legLx = -0.8; legRx = -0.8;
+    } else if (this.pose === 'ball') {
+      targetPivotY = -0.45;
+      scaleY = 0.72;
+      armLx = -1.5; armRx = -1.5;
+      legLx = -1.6; legRx = -1.6;
     } else if (this.pose === 'wall_flat') {
       armLz = 1.45; armRz = -1.45;
     } else if (this.pose === 'sit') {
@@ -241,9 +347,10 @@ export class ChameleonCharacter {
       targetPivotY = 0.22;
       targetPivotRx = -1.52;
       armLx = -3.0; armRx = -3.0;
-    } else if (this.pose === 'peek') {
-      targetPivotRz = 0.35;
-      armRz = -2.4;
+    }
+
+    if (this.isSeeker) {
+      armRx = -1.25;
     }
 
     if (isMoving && (this.pose === 'stand' || this.pose === 'crouch')) {
@@ -252,13 +359,14 @@ export class ChameleonCharacter {
       legLx += swing;
       legRx -= swing;
       armLx -= swing * 0.8;
-      armRx += swing * 0.8;
+      if (!this.isSeeker) armRx += swing * 0.8;
     }
 
     const k = Math.min(1, dt * 14);
     this.bodyPivot.position.y += (targetPivotY - this.bodyPivot.position.y) * k;
     this.bodyPivot.rotation.x += (targetPivotRx - this.bodyPivot.rotation.x) * k;
     this.bodyPivot.rotation.z += (targetPivotRz - this.bodyPivot.rotation.z) * k;
+    this.bodyPivot.scale.y += (scaleY - this.bodyPivot.scale.y) * k;
 
     this.armL.rotation.z += (armLz - this.armL.rotation.z) * k;
     this.armR.rotation.z += (armRz - this.armR.rotation.z) * k;

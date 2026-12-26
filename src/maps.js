@@ -40,6 +40,22 @@ const textures = {
     ctx.fillStyle = c1;
     for (let y = 0; y < h; y += 32) ctx.fillRect(0, y, w, 16);
   }, 2, 2),
+  backroomsWall: () => makeCanvasTex((ctx, w, h) => {
+    ctx.fillStyle = '#e6d27a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#cbb354';
+    for (let x = 0; x < w; x += 32) ctx.fillRect(x, 0, 12, h);
+    ctx.fillStyle = '#9e8836';
+    ctx.fillRect(0, h - 22, w, 22);
+  }, 4, 1),
+  backroomsFloor: () => makeCanvasTex((ctx, w, h) => {
+    ctx.fillStyle = '#b9a356';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#a38d42';
+    for (let i = 0; i < 180; i++) {
+      ctx.fillRect((i * 37) % w, (i * 53) % h, 6, 6);
+    }
+  }, 6, 6),
   brick: () => makeCanvasTex((ctx, w, h) => {
     ctx.fillStyle = '#b4533c';
     ctx.fillRect(0, 0, w, h);
@@ -119,84 +135,103 @@ export function buildMap(scene, mapId = 'living_room') {
   }
 
   // Floor
-  const floorTex = mapId === 'art_studio' ? textures.checker('#f8fafc', '#1e293b') : textures.wood();
+  const floorTex = mapId === 'art_studio'
+    ? textures.checker('#f8fafc', '#1e293b')
+    : mapId === 'backrooms'
+      ? textures.backroomsFloor()
+      : textures.wood();
+
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(ROOM_W, ROOM_D),
-    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8 })
+    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   group.add(floor);
   propMeshes.push(floor);
 
+  // Ceiling (allows ceiling-sticking!)
+  const ceilingTex = mapId === 'backrooms'
+    ? textures.checker('#f8fafc', '#cbd5e1')
+    : null;
+  const ceiling = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM_W, ROOM_D),
+    new THREE.MeshStandardMaterial({
+      color: mapId === 'backrooms' ? 0xf8fafc : 0xe2e8f0,
+      map: ceilingTex,
+      roughness: 0.9
+    })
+  );
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = WALL_H;
+  group.add(ceiling);
+  propMeshes.push(ceiling);
+
   // Outer Walls
-  const wallMat = mapId === 'art_studio'
-    ? { color: 0xe2e8f0 }
-    : { color: 0xfef3c7 };
-  addBox(ROOM_W, WALL_H, 0.5, 0, WALL_H / 2, -ROOM_D / 2, { map: textures.brick() });
-  addBox(ROOM_W, WALL_H, 0.5, 0, WALL_H / 2, ROOM_D / 2, wallMat);
-  addBox(0.5, WALL_H, ROOM_D, -ROOM_W / 2, WALL_H / 2, 0, wallMat);
-  addBox(0.5, WALL_H, ROOM_D, ROOM_W / 2, WALL_H / 2, 0, wallMat);
+  if (mapId === 'backrooms') {
+    const brWall = { map: textures.backroomsWall() };
+    addBox(ROOM_W, WALL_H, 0.5, 0, WALL_H / 2, -ROOM_D / 2, brWall);
+    addBox(ROOM_W, WALL_H, 0.5, 0, WALL_H / 2, ROOM_D / 2, brWall);
+    addBox(0.5, WALL_H, ROOM_D, -ROOM_W / 2, WALL_H / 2, 0, brWall);
+    addBox(0.5, WALL_H, ROOM_D, ROOM_W / 2, WALL_H / 2, 0, brWall);
+  } else {
+    const wallMat = mapId === 'art_studio' ? { color: 0xe2e8f0 } : { color: 0xfef3c7 };
+    addBox(ROOM_W, WALL_H, 0.5, 0, WALL_H / 2, -ROOM_D / 2, { map: textures.brick() });
+    addBox(ROOM_W, WALL_H, 0.5, 0, WALL_H / 2, ROOM_D / 2, wallMat);
+    addBox(0.5, WALL_H, ROOM_D, -ROOM_W / 2, WALL_H / 2, 0, wallMat);
+    addBox(0.5, WALL_H, ROOM_D, ROOM_W / 2, WALL_H / 2, 0, wallMat);
+  }
 
   // Seeker waiting booth (corner -9.5, -9.5)
   addBox(0.3, 3.2, 4.2, -7.4, 1.6, -9.8, { color: 0x1e293b });
   const cageDoor = addBox(4.2, 3.2, 0.3, -9.5, 1.6, -7.6, { color: 0xef4444 });
 
   if (mapId === 'living_room') {
-    // Striped Rug (no collision so players can plank on it!)
     addBox(8.5, 0.06, 6.0, 0, 0.03, 1.0, { map: textures.stripes('#dc2626', '#fef3c7') }, false);
-    // Sofa
     addBox(5.2, 1.0, 2.0, 0, 0.5, 5.2, { color: 0x2563eb });
     addBox(5.2, 1.2, 0.5, 0, 1.1, 6.0, { color: 0x1d4ed8 });
     addBox(0.6, 0.9, 2.0, -2.3, 0.95, 5.2, { color: 0x1d4ed8 });
     addBox(0.6, 0.9, 2.0, 2.3, 0.95, 5.2, { color: 0x1d4ed8 });
-    // Striped Cushions on Sofa
     addBox(0.9, 0.7, 0.4, -1.3, 1.35, 5.5, { map: textures.stripes('#f59e0b', '#ffffff') });
     addBox(0.9, 0.7, 0.4, 1.3, 1.35, 5.5, { map: textures.dots('#ec4899', '#ffffff') });
-
-    // Coffee Table
     addBox(3.4, 0.75, 1.8, 0, 0.38, 1.2, { color: 0x78350f });
-
-    // TV Stand & TV
     addBox(4.8, 1.1, 1.2, 0, 0.55, -5.5, { color: 0x1f2937 });
     addBox(3.8, 2.2, 0.25, 0, 2.2, -5.7, { color: 0x0f172a });
-
-    // Bookshelves
     addBox(3.2, 4.4, 1.1, -9.8, 2.2, 2.5, { map: textures.books() });
     addBox(3.2, 4.4, 1.1, 9.8, 2.2, -3.0, { map: textures.books() });
-
-    // Potted Plants
     addBox(1.2, 1.1, 1.2, 8.8, 0.55, 7.8, { color: 0xc2410c });
     addBox(1.7, 1.9, 1.7, 8.8, 2.0, 7.8, { color: 0x16a34a });
     addBox(1.2, 1.1, 1.2, -8.8, 0.55, 8.2, { color: 0xc2410c });
     addBox(1.6, 1.7, 1.6, -8.8, 1.9, 8.2, { color: 0x22c55e });
-
-    // Wall Art (great for Wall Flat pose!)
     addBox(3.0, 2.4, 0.12, -4.5, 2.0, -11.68, { map: textures.art('#38bdf8', '#f43f5e') }, false);
     addBox(3.0, 2.4, 0.12, 4.5, 2.0, -11.68, { map: textures.art('#a855f7', '#facc15') }, false);
     addBox(0.12, 2.6, 3.2, 11.68, 2.0, 3.5, { map: textures.stripes('#10b981', '#ecfdf5') }, false);
-  } else {
-    // Toy & Art Studio
+  } else if (mapId === 'art_studio') {
     addBox(7.0, 0.06, 7.0, 0, 0.03, 0, { map: textures.dots('#8b5cf6', '#fde047') }, false);
-
-    // Giant Toy Blocks
-    addBox(2.2, 2.2, 2.2, -4.5, 1.1, 3.5, { color: 0xef4444 });
+    addBox(2.2, 2.2, 2.2, -4.5, 1.1, 3.5, { color: 0xef4444, metalness: 0.5, roughness: 0.25 });
     addBox(2.0, 2.0, 2.0, -4.5, 3.2, 3.5, { color: 0xfacc15 });
-    addBox(2.4, 2.4, 2.4, 5.2, 1.2, 4.0, { color: 0x3b82f6 });
+    addBox(2.4, 2.4, 2.4, 5.2, 1.2, 4.0, { color: 0x3b82f6, metalness: 0.35, roughness: 0.3 });
     addBox(2.2, 2.2, 2.2, 5.2, 1.1, -4.5, { map: textures.stripes('#10b981', '#ffffff') });
-
-    // Striped Crates
     addBox(2.6, 2.0, 2.6, -6.5, 1.0, -3.5, { map: textures.stripes('#f97316', '#fef3c7') });
     addBox(2.0, 3.2, 2.0, 0, 1.6, 6.8, { map: textures.checker('#ec4899', '#fdf2f8') });
-
-    // Lockers along East wall
     for (let i = -1; i <= 1; i++) {
-      addBox(1.4, 4.2, 2.2, 10.6, 2.1, i * 2.4, { color: i === 0 ? 0x0ea5e9 : 0x64748b });
+      addBox(1.4, 4.2, 2.2, 10.6, 2.1, i * 2.4, { color: i === 0 ? 0x0ea5e9 : 0x64748b, metalness: 0.65, roughness: 0.3 });
     }
-
-    // Art Canvases on Walls
     addBox(3.4, 2.8, 0.14, 0, 2.0, -11.68, { map: textures.art('#22c55e', '#f97316') }, false);
     addBox(0.14, 2.8, 3.6, -11.68, 2.0, 1.5, { map: textures.dots('#ef4444', '#ffffff') }, false);
+  } else {
+    // Yellow Backrooms: maze-like yellow wallpaper partitions & pillars
+    const brMat = { map: textures.backroomsWall() };
+    addBox(1.4, WALL_H, 7.5, -3.2, WALL_H / 2, 1.5, brMat);
+    addBox(7.0, WALL_H, 1.4, 3.5, WALL_H / 2, -2.8, brMat);
+    addBox(1.4, WALL_H, 6.5, 5.5, WALL_H / 2, 5.2, brMat);
+    addBox(5.5, WALL_H, 1.4, -5.5, WALL_H / 2, 6.5, brMat);
+    // Pillars
+    addBox(1.6, WALL_H, 1.6, 0, WALL_H / 2, -6.5, brMat);
+    addBox(1.6, WALL_H, 1.6, 8.2, WALL_H / 2, 1.2, brMat);
+    // Exit sign & hazard crate
+    addBox(1.6, 0.7, 0.2, 0, 4.6, -11.6, { color: 0x16a34a, emissive: 0x16a34a, emissiveIntensity: 0.5 }, false);
+    addBox(1.8, 1.6, 1.8, -8.5, 0.8, 1.5, { color: 0xca8a04 });
   }
 
   scene.add(group);
@@ -206,6 +241,7 @@ export function buildMap(scene, mapId = 'living_room') {
     colliders,
     propMeshes,
     cageDoor,
+    wallHeight: WALL_H,
     hiderSpawns: [
       new THREE.Vector3(0, 0, 0),
       new THREE.Vector3(4, 0, 2),
